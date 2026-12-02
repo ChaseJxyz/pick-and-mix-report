@@ -6,7 +6,7 @@ A terminal-based Python tool to assemble, organize, and compile cybersecurity vu
 
 1. **Build new report** — Select vulnerabilities from `vulnerabilities/*.md`, combine them with `templates/core_sections.md`, and export a single Markdown skeleton report ready for manual editing.
 2. **Edit report** — Visualize any Markdown report as an `h1`–`h3` section tree and add, remove, or reorder sections (including nested subsections), then save in place or to a new file.
-3. **Compile to latex** — Convert a Markdown report into a `.tex` file wrapped with `templates/latex_header.tex` and `templates/latex_footer.tex`, ready for final review and PDF generation with your preferred LaTeX tool (e.g., `pdflatex` or `xelatex`).
+3. **Compile to latex** — Scan the Markdown report's vulnerability `### Risk Level` sections (`- **Severity:** ...`) to automatically list each finding under the matching `## ... Severity Vulnerability` heading under `# Risk Assessment`, and convert the report into a `.tex` file wrapped with `templates/latex_header.tex` and `templates/latex_footer.tex`.
 
 ## Usage
 

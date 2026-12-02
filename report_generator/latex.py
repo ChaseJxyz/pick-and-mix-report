@@ -5,6 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
+from .markdown_sections import (
+    Section,
+    parse_markdown_sections,
+    render_markdown,
+    subtree_end_index,
+)
+
 LATEX_ESCAPE_MAP = {
     "\\": r"\textbackslash{}",
     "{": r"\{",
@@ -35,6 +42,14 @@ UL_RE = re.compile(r"^(\s*)[-*+]\s+(.*)$")
 OL_RE = re.compile(r"^(\s*)\d+[.)]\s+(.*)$")
 BLOCKQUOTE_RE = re.compile(r"^\s*>\s?(.*)$")
 TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)*\s*\|?\s*$")
+SEVERITY_LINE_RE = re.compile(
+    r"^\s*[-*+]\s+\*{0,2}Severity:?\*{0,2}:?\s*(.+?)\s*$",
+    re.IGNORECASE,
+)
+SEVERITY_KEYWORD_RE = re.compile(
+    r"\b(critical|high|medium|low|informational|info)\b",
+    re.IGNORECASE,
+)
 
 SAFE_LISTINGS_LANGUAGES = {
     "bash": "Bash",
@@ -153,8 +168,130 @@ def _heading_command(level: int, title: str) -> str:
     return rf"\{cmd}{{{convert_inline(title)}}}"
 
 
-def markdown_to_latex_body(markdown_text: str) -> str:
+def _normalize_severity(raw_value: str) -> str | None:
+    """Normalize a severity field value into a canonical lowercase bucket name."""
+    cleaned = raw_value.strip().strip("`*_[] ")
+    if not cleaned or "todo" in cleaned.lower():
+        return None
+
+    leading_match = re.match(
+        r"^(critical|high|medium|low|informational|info)\b",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if leading_match:
+        key = leading_match.group(1).lower()
+        return "informational" if key == "info" else key
+
+    matches = {
+        ("informational" if m.lower() == "info" else m.lower())
+        for m in SEVERITY_KEYWORD_RE.findall(cleaned)
+    }
+    if len(matches) == 1:
+        return next(iter(matches))
+    return None
+
+
+def extract_vulnerabilities_by_severity(markdown_text: str) -> dict[str, list[str]]:
+    """Scan Markdown sections for h2 vulnerabilities with a h3 'Risk Level' severity.
+
+    Looks for '- **Severity:** <level>' inside each vulnerability's '### Risk Level'
+    subsection and groups vulnerability names by normalized severity level.
+    """
+    doc = parse_markdown_sections(markdown_text)
+    by_severity: dict[str, list[str]] = {}
+    current_h1: str | None = None
+    current_vuln_title: str | None = None
+
+    for sec in doc.sections:
+        if sec.level == 1:
+            current_h1 = sec.title.strip().lower()
+            current_vuln_title = None
+        elif sec.level == 2:
+            if current_h1 != "risk assessment":
+                current_vuln_title = sec.title.strip()
+            else:
+                current_vuln_title = None
+        elif sec.level == 3 and current_vuln_title is not None:
+            if sec.title.strip().lower() == "risk level":
+                for line in sec.body.splitlines():
+                    match = SEVERITY_LINE_RE.match(line)
+                    if match:
+                        severity = _normalize_severity(match.group(1))
+                        if severity:
+                            bucket = by_severity.setdefault(severity, [])
+                            if current_vuln_title not in bucket:
+                                bucket.append(current_vuln_title)
+                        break
+
+    return by_severity
+
+
+def populate_risk_assessment(markdown_text: str) -> str:
+    """Populate h2 severity sections under '# Risk Assessment' from vulnerability severities."""
+    by_severity = extract_vulnerabilities_by_severity(markdown_text)
+    if not by_severity:
+        return markdown_text
+
+    doc = parse_markdown_sections(markdown_text)
+    risk_idx = next(
+        (
+            idx
+            for idx, sec in enumerate(doc.sections)
+            if sec.level == 1 and sec.title.strip().lower() == "risk assessment"
+        ),
+        None,
+    )
+    if risk_idx is None:
+        return markdown_text
+
+    risk_end = subtree_end_index(doc.sections, risk_idx)
+    updated = False
+
+    for idx in range(risk_idx + 1, risk_end):
+        sec = doc.sections[idx]
+        if sec.level != 2:
+            continue
+
+        title_match = SEVERITY_KEYWORD_RE.search(sec.title)
+        if not title_match:
+            continue
+
+        severity_key = title_match.group(1).lower()
+        if severity_key == "info":
+            severity_key = "informational"
+
+        vulns = by_severity.get(severity_key, [])
+        if not vulns:
+            continue
+
+        existing_items = {
+            re.sub(r"^\s*[-*+]\s+", "", line).strip().lower()
+            for line in sec.body.splitlines()
+            if line.strip()
+        }
+        new_bullets = [f"- {name}" for name in vulns if name.lower() not in existing_items]
+        if not new_bullets:
+            continue
+
+        body_clean = sec.body.strip("\n")
+        added_block = "\n".join(new_bullets)
+        if not body_clean:
+            new_body = added_block
+        elif UL_RE.match(body_clean.splitlines()[-1]):
+            new_body = f"{body_clean}\n{added_block}"
+        else:
+            new_body = f"{body_clean}\n\n{added_block}"
+        doc.sections[idx] = Section(level=sec.level, title=sec.title, body=new_body)
+        updated = True
+
+    return render_markdown(doc) if updated else markdown_text
+
+
+def markdown_to_latex_body(markdown_text: str, populate_risk_summary: bool = True) -> str:
     """Convert a Markdown document string into a LaTeX body string."""
+    if populate_risk_summary:
+        markdown_text = populate_risk_assessment(markdown_text)
     lines = markdown_text.splitlines()
     out: list[str] = []
     list_stack: list[tuple[str, int]] = []

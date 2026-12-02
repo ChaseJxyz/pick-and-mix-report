@@ -11,7 +11,13 @@ from unittest.mock import patch
 
 from report_generator.builder import build_report, load_vulnerabilities
 from report_generator.cli import ReportCLI
-from report_generator.latex import compile_markdown_to_latex, convert_inline, markdown_to_latex_body
+from report_generator.latex import (
+    compile_markdown_to_latex,
+    convert_inline,
+    extract_vulnerabilities_by_severity,
+    markdown_to_latex_body,
+    populate_risk_assessment,
+)
 from report_generator.markdown_sections import (
     Section,
     format_section_tree,
@@ -172,6 +178,73 @@ class LatexCompilerTests(unittest.TestCase):
         self.assertIn(r"\documentclass", full_tex)
         self.assertIn(r"Acme Q4 \& Pentest", full_tex)
         self.assertIn(r"\end{document}", full_tex)
+
+    def test_compile_populates_risk_assessment_from_vulnerability_severities(self) -> None:
+        md = (
+            "# Findings\n\n"
+            "## Injection\n\n"
+            "### Risk Level\n\n"
+            "- **Severity:** Critical\n\n"
+            "## Broken Access Control\n\n"
+            "### Risk Level\n\n"
+            "- **Severity:** `High`\n\n"
+            "## Cross Site Scripting (XSS)\n\n"
+            "### Risk Level\n\n"
+            "- **Severity:** **Medium**\n\n"
+            "## Unvalidated Redirects\n\n"
+            "### Risk Level\n\n"
+            "- **Severity:** Low (CVSS 3.1)\n\n"
+            "## Miscellaneous\n\n"
+            "### Risk Level\n\n"
+            "- **Severity:** `[TODO: Critical / High / Medium / Low]`\n\n"
+            "# Risk Assessment\n\n"
+            "## Critical Severity Vulnerability\n\n"
+            "## High Severity Vulnerability\n\n"
+            "- Broken Access Control\n\n"
+            "## Medium Severity Vulnerability\n\n"
+            "## Low Severity Vulnerability\n"
+        )
+
+        extracted = extract_vulnerabilities_by_severity(md)
+        self.assertEqual(
+            extracted,
+            {
+                "critical": ["Injection"],
+                "high": ["Broken Access Control"],
+                "medium": ["Cross Site Scripting (XSS)"],
+                "low": ["Unvalidated Redirects"],
+            },
+        )
+
+        populated = populate_risk_assessment(md)
+        self.assertEqual(populated.count("Broken Access Control"), 2)  # Findings + High (no duplicate)
+
+        tex = compile_markdown_to_latex(
+            markdown_text=md,
+            header_path=REPO_ROOT / "templates" / "latex_header.tex",
+            footer_path=REPO_ROOT / "templates" / "latex_footer.tex",
+        )
+        self.assertIn(
+            "\\subsection{Critical Severity Vulnerability}\n\n"
+            "\\begin{itemize}\n    \\item Injection\n\\end{itemize}",
+            tex,
+        )
+        self.assertIn(
+            "\\subsection{High Severity Vulnerability}\n\n"
+            "\\begin{itemize}\n    \\item Broken Access Control\n\\end{itemize}",
+            tex,
+        )
+        self.assertIn(
+            "\\subsection{Medium Severity Vulnerability}\n\n"
+            "\\begin{itemize}\n    \\item Cross Site Scripting (XSS)\n\\end{itemize}",
+            tex,
+        )
+        self.assertIn(
+            "\\subsection{Low Severity Vulnerability}\n\n"
+            "\\begin{itemize}\n    \\item Unvalidated Redirects\n\\end{itemize}",
+            tex,
+        )
+        self.assertNotIn("Miscellaneous\n\\end{itemize}", tex)
 
 
 class EndToEndCLITests(unittest.TestCase):
