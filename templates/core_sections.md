@@ -8,17 +8,16 @@
 
 # Risk Assessment
 
-## Critical Severity Vulnerability
-
-## High Severity Vulnerability
-
-## Medium Severity Vulnerability
-
-## Low Severity Vulnerability
+| Severity | Count | Vulnerabilities |
+| :--- | :--- | :--- |
+| Critical | 0 | None |
+| High | 0 | None |
+| Medium | 0 | None |
+| Low | 0 | None |
 
 # Recommendations
 
-## Remediation
+`[TODO: Review, clarify, and prune the per-vulnerability recommendations duplicated below as needed for the target environment.]`
 
 ## Security Policy and Configuration
 

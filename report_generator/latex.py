@@ -12,6 +12,7 @@ from .markdown_sections import (
     subtree_end_index,
 )
 from .pentest import (
+    extract_findings_info,
     is_pentest_document,
     normalize_severity,
     populate_glossary,
@@ -263,10 +264,10 @@ def _normalize_severity(raw_value: str) -> str | None:
 
 
 def extract_vulnerabilities_by_severity(markdown_text: str) -> dict[str, list[str]]:
-    """Scan Markdown sections for h2 vulnerabilities with a h3 'Risk Level' severity.
+    """Scan Markdown sections for h2 vulnerabilities with a 'Risk Evaluation' or 'Risk Level' severity.
 
-    Looks for '- **Severity:** <level>' inside each vulnerability's '### Risk Level'
-    subsection and groups vulnerability names by normalized severity level.
+    Looks for '- **Severity:** <level>' inside each vulnerability's '### Risk Evaluation'
+    (or legacy '### Risk Level') subsection and groups vulnerability names by severity level.
     """
     doc = parse_markdown_sections(markdown_text)
     by_severity: dict[str, list[str]] = {}
@@ -278,12 +279,12 @@ def extract_vulnerabilities_by_severity(markdown_text: str) -> dict[str, list[st
             current_h1 = sec.title.strip().lower()
             current_vuln_title = None
         elif sec.level == 2:
-            if current_h1 != "risk assessment":
+            if current_h1 not in ("risk assessment", "recommendations"):
                 current_vuln_title = sec.title.strip()
             else:
                 current_vuln_title = None
         elif sec.level == 3 and current_vuln_title is not None:
-            if sec.title.strip().lower() == "risk level":
+            if sec.title.strip().lower() in ("risk evaluation", "risk level"):
                 for line in sec.body.splitlines():
                     match = SEVERITY_LINE_RE.match(line)
                     if match:
@@ -297,12 +298,44 @@ def extract_vulnerabilities_by_severity(markdown_text: str) -> dict[str, list[st
     return by_severity
 
 
-def populate_risk_assessment(markdown_text: str) -> str:
-    """Populate h2 severity sections under '# Risk Assessment' from vulnerability severities."""
-    by_severity = extract_vulnerabilities_by_severity(markdown_text)
-    if not by_severity:
-        return markdown_text
+def _build_risk_assessment_table(
+    by_severity: dict[str, list[str]],
+    unrated: list[str] | None = None,
+) -> str:
+    """Build a Markdown table summarizing vulnerabilities by severity level."""
+    rows = [
+        "| Severity | Count | Vulnerabilities |",
+        "| :--- | :--- | :--- |",
+    ]
+    for label, key in [("Critical", "critical"), ("High", "high"), ("Medium", "medium"), ("Low", "low")]:
+        names = by_severity.get(key, [])
+        joined = ", ".join(names) if names else "None"
+        rows.append(f"| {label} | {len(names)} | {joined} |")
 
+    if unrated:
+        rows.append(f"| Pending Triage | {len(unrated)} | {', '.join(unrated)} |")
+
+    return "\n".join(rows)
+
+
+def _strip_existing_risk_table(body: str) -> str:
+    """Remove an auto-generated '| Severity | Count |' table from Risk Assessment body."""
+    lines = body.splitlines()
+    result: list[str] = []
+    i = 0
+    while i < len(lines):
+        if lines[i].strip().startswith("| Severity | Count |"):
+            i += 1
+            while i < len(lines) and lines[i].strip().startswith("|"):
+                i += 1
+            continue
+        result.append(lines[i])
+        i += 1
+    return "\n".join(result).strip("\n")
+
+
+def populate_risk_assessment(markdown_text: str) -> str:
+    """Populate '# Risk Assessment' table (or legacy h2 severity sections) from severities."""
     doc = parse_markdown_sections(markdown_text)
     risk_idx = next(
         (
@@ -315,14 +348,37 @@ def populate_risk_assessment(markdown_text: str) -> str:
     if risk_idx is None:
         return markdown_text
 
+    by_severity = extract_vulnerabilities_by_severity(markdown_text)
+    findings = extract_findings_info(doc)
+    unrated = [f.title for f in findings if f.severity is None]
+
     risk_end = subtree_end_index(doc.sections, risk_idx)
+    legacy_h2_indices = [
+        idx
+        for idx in range(risk_idx + 1, risk_end)
+        if doc.sections[idx].level == 2 and SEVERITY_KEYWORD_RE.search(doc.sections[idx].title)
+    ]
+
+    # Table format (current default)
+    if not legacy_h2_indices:
+        if not by_severity and not unrated:
+            return markdown_text
+        table_md = _build_risk_assessment_table(by_severity, unrated=unrated)
+        risk_sec = doc.sections[risk_idx]
+        cleaned_body = _strip_existing_risk_table(risk_sec.body)
+        new_body = f"{table_md}\n\n{cleaned_body}" if cleaned_body else table_md
+        if new_body == risk_sec.body:
+            return markdown_text
+        doc.sections[risk_idx] = Section(level=risk_sec.level, title=risk_sec.title, body=new_body)
+        return render_markdown(doc)
+
+    # Legacy h2-section format fallback
+    if not by_severity:
+        return markdown_text
+
     updated = False
-
-    for idx in range(risk_idx + 1, risk_end):
+    for idx in legacy_h2_indices:
         sec = doc.sections[idx]
-        if sec.level != 2:
-            continue
-
         title_match = SEVERITY_KEYWORD_RE.search(sec.title)
         if not title_match:
             continue
@@ -405,6 +461,8 @@ def _markdown_to_latex_body_with_illustrations(
 
     i = 0
     total = len(lines)
+    current_h1: str | None = None
+    findings_h2_count = 0
     while i < total:
         line = lines[i]
 
@@ -448,6 +506,14 @@ def _markdown_to_latex_body_with_illustrations(
             close_lists()
             level = len(heading_match.group(1))
             title = heading_match.group(2).strip()
+            if level == 1:
+                current_h1 = title.strip().lower()
+                findings_h2_count = 0
+                out.append(r"\clearpage")
+            elif level == 2 and current_h1 in ("findings", "detail findings", "detailed findings"):
+                findings_h2_count += 1
+                if findings_h2_count > 1:
+                    out.append(r"\clearpage")
             out.append(_heading_command(level, title))
             out.append("")
             i += 1
@@ -499,18 +565,33 @@ def _markdown_to_latex_body_with_illustrations(
             flush_paragraph()
             close_lists()
             headers = _split_table_row(line)
-            aligns = _table_alignments(lines[i + 1], len(headers))
-            out.append(r"\begin{center}")
-            out.append(rf"\begin{{tabular}}{{{aligns}}}")
-            out.append(r"\toprule")
-            out.append(" & ".join(rf"\textbf{{{convert_inline(h)}}}" for h in headers) + r" \\")
-            out.append(r"\midrule")
+            sep_line = lines[i + 1]
             i += 2
+            body_rows: list[list[str]] = []
             while i < total and lines[i].strip() and "|" in lines[i]:
                 row_cells = _split_table_row(lines[i])
-                padded = [row_cells[c] if c < len(row_cells) else "" for c in range(len(headers))]
-                out.append(" & ".join(convert_inline(cell, illustrations) for cell in padded) + r" \\")
+                body_rows.append([row_cells[c] if c < len(row_cells) else "" for c in range(len(headers))])
                 i += 1
+
+            base_aligns = list(_table_alignments(sep_line, len(headers)))
+            if len(headers) >= 2:
+                long_cols = [
+                    c
+                    for c in range(len(headers))
+                    if any(len(row[c]) > 45 for row in body_rows)
+                ]
+                if long_cols:
+                    width_share = round(0.55 / len(long_cols), 2)
+                    for c in long_cols:
+                        base_aligns[c] = rf"p{{{width_share:.2f}\textwidth}}"
+
+            out.append(r"\begin{center}")
+            out.append(rf"\begin{{tabular}}{{{''.join(base_aligns)}}}")
+            out.append(r"\toprule")
+            out.append(" & ".join(rf"\textbf{{{convert_inline(h, illustrations)}}}" for h in headers) + r" \\")
+            out.append(r"\midrule")
+            for padded in body_rows:
+                out.append(" & ".join(convert_inline(cell, illustrations) for cell in padded) + r" \\")
             out.append(r"\bottomrule")
             out.append(r"\end{tabular}")
             out.append(r"\end{center}")

@@ -20,7 +20,12 @@ from .markdown_sections import (
     render_markdown,
     subtree_end_index,
 )
-from .pentest import is_pentest_document, populate_glossary, populate_pentest_summaries
+from .pentest import (
+    duplicate_recommendations_section,
+    is_pentest_document,
+    populate_glossary,
+    populate_pentest_summaries,
+)
 
 
 class ReportCLI:
@@ -289,6 +294,8 @@ class ReportCLI:
             return False
 
         insert_sections(doc, new_sections, insert_idx)
+        if kind == "2":
+            duplicate_recommendations_section(doc)
         if is_pentest_document(doc):
             populate_pentest_summaries(doc)
             populate_glossary(doc)

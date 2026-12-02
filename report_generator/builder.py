@@ -15,6 +15,7 @@ from .markdown_sections import (
 )
 from .pentest import (
     adapt_vulnerability_sections_for_pentest,
+    duplicate_recommendations_section,
     is_pentest_document,
     populate_glossary,
     populate_pentest_summaries,
@@ -147,6 +148,8 @@ def build_report(
             )
             insert_at = appendix_idx if appendix_idx is not None else len(doc.sections)
             insert_sections(doc, [Section(level=1, title="Findings")] + vuln_sections, insert_at)
+
+    duplicate_recommendations_section(doc)
 
     if use_pentest:
         populate_pentest_summaries(doc)
