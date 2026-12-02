@@ -36,10 +36,18 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 class BuilderTests(unittest.TestCase):
     def test_load_existing_vulnerabilities_ignores_list_md(self) -> None:
         vulns = load_vulnerabilities(REPO_ROOT / "vulnerabilities")
-        self.assertEqual(len(vulns), 16)
+        self.assertEqual(len(vulns), 21)
         names = {v.name for v in vulns}
         self.assertIn("Broken Access Control", names)
-        self.assertIn("XML External Entities (XXE)", names)
+        self.assertIn("Authentication Failures", names)
+        self.assertIn("Cryptographic Failures", names)
+        self.assertIn("Software Supply Chain Failure", names)
+        self.assertIn("Insecure Design", names)
+        self.assertIn("Software or Data Integrity Failures", names)
+        self.assertIn("Security Logging and Alerting Failures", names)
+        self.assertIn("Mishandling of Exceptional Conditions", names)
+        self.assertNotIn("Broken Authentication", names)
+        self.assertNotIn("Cryptographic Issues", names)
         self.assertNotIn("list", {v.path.stem.lower() for v in vulns})
 
     def test_manual_vulnerability_file_is_automatically_discovered(self) -> None:
