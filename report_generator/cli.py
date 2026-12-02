@@ -20,6 +20,7 @@ from .markdown_sections import (
     render_markdown,
     subtree_end_index,
 )
+from .pentest import is_pentest_document, populate_glossary, populate_pentest_summaries
 
 
 class ReportCLI:
@@ -31,6 +32,7 @@ class ReportCLI:
         self.vulnerabilities_dir = self.base_dir / "vulnerabilities"
         self.reports_dir = self.base_dir / "reports"
         self.core_template_path = self.templates_dir / "core_sections.md"
+        self.pentest_template_path = self.templates_dir / "pentest_sections.md"
         self.latex_header_path = self.templates_dir / "latex_header.tex"
         self.latex_footer_path = self.templates_dir / "latex_footer.tex"
 
@@ -63,9 +65,24 @@ class ReportCLI:
     # ------------------------------------------------------------------
 
     def build_new_report_flow(self) -> None:
-        """Interactive flow to pick vulnerabilities and generate a combined Markdown report."""
-        if not self.core_template_path.is_file():
-            print(f"\nError: Missing core template at {self.core_template_path}")
+        """Interactive flow to choose report type, pick vulnerabilities, and save Markdown."""
+        self._print_header("Build New Report — Select Report Type")
+        print("  1. Vulnerability Assessment Report (core sections)")
+        print("  2. Penetration Testing Report (includes pentest sections, summaries & glossary)")
+        print("  3. Cancel")
+        type_choice = self._prompt("\nSelect report type (1-3): ").strip()
+
+        if type_choice == "1":
+            template_path = self.core_template_path
+            report_type = "standard"
+        elif type_choice == "2":
+            template_path = self.pentest_template_path
+            report_type = "pentest"
+        else:
+            return
+
+        if not template_path.is_file():
+            print(f"\nError: Missing template at {template_path}")
             self._pause()
             return
 
@@ -139,7 +156,7 @@ class ReportCLI:
                 return
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        report_md = build_report(self.core_template_path, chosen_vulns)
+        report_md = build_report(template_path, chosen_vulns, report_type=report_type)
         output_path.write_text(report_md, encoding="utf-8")
 
         print(f"\nReport created: {output_path}")
@@ -195,12 +212,13 @@ class ReportCLI:
                 self._pause()
 
     def _editor_add_section(self, doc: MarkdownDocument) -> bool:
-        """Add either a custom section or a vulnerability template to doc."""
+        """Add a custom section, a vulnerability template, or pentest report content."""
         print("\nAdd Section:")
         print("  1. Custom blank section")
         print("  2. Vulnerability from library")
-        print("  3. Cancel")
-        kind = self._prompt("Choose (1-3): ").strip()
+        print("  3. Pentesting report content (from pentest template)")
+        print("  4. Cancel")
+        kind = self._prompt("Choose (1-4): ").strip()
 
         if kind == "1":
             level_raw = self._prompt("Heading level (1=H1, 2=H2, 3=H3, default 2): ").strip()
@@ -244,7 +262,10 @@ class ReportCLI:
                 self._pause()
                 return False
 
-            new_sections = parse_vulnerability_sections(vulns[int(pick) - 1])
+            pentest_mode = is_pentest_document(doc)
+            new_sections = parse_vulnerability_sections(
+                vulns[int(pick) - 1], pentest_format=pentest_mode
+            )
             findings_idx = next(
                 (
                     idx
@@ -258,6 +279,8 @@ class ReportCLI:
                 if findings_idx is not None
                 else len(doc.sections)
             )
+        elif kind == "3":
+            return self._editor_add_pentest_content(doc)
         else:
             return False
 
@@ -266,6 +289,67 @@ class ReportCLI:
             return False
 
         insert_sections(doc, new_sections, insert_idx)
+        if is_pentest_document(doc):
+            populate_pentest_summaries(doc)
+            populate_glossary(doc)
+        return True
+
+    def _editor_add_pentest_content(self, doc: MarkdownDocument) -> bool:
+        """Merge missing pentest report sections (Document Control, Objectives, Glossary, etc.)."""
+        if not self.pentest_template_path.is_file():
+            print(f"Pentest template not found: {self.pentest_template_path}")
+            self._pause()
+            return False
+
+        pentest_doc = parse_markdown_sections(
+            self.pentest_template_path.read_text(encoding="utf-8")
+        )
+        existing_h1 = {sec.title.strip().lower() for sec in doc.sections if sec.level == 1}
+        added_any = False
+
+        # Insert top-level pentest sections that do not yet exist in doc
+        i = 0
+        front_matter: list[Section] = []
+        end_matter: list[Section] = []
+        while i < len(pentest_doc.sections):
+            sec = pentest_doc.sections[i]
+            end_i = subtree_end_index(pentest_doc.sections, i)
+            block = pentest_doc.sections[i:end_i]
+            title_lower = sec.title.strip().lower()
+            if title_lower not in existing_h1:
+                if title_lower in ("document control", "executive summary"):
+                    front_matter.extend(block)
+                elif title_lower in ("references", "glossary"):
+                    end_matter.extend(block)
+            i = end_i
+
+        if front_matter:
+            insert_sections(doc, front_matter, 0)
+            added_any = True
+
+        if end_matter:
+            appendix_idx = next(
+                (
+                    idx
+                    for idx, sec in enumerate(doc.sections)
+                    if sec.level == 1 and sec.title.strip().lower() == "appendix"
+                ),
+                None,
+            )
+            pos = appendix_idx if appendix_idx is not None else len(doc.sections)
+            insert_sections(doc, end_matter, pos)
+            added_any = True
+
+        if populate_pentest_summaries(doc):
+            added_any = True
+        if populate_glossary(doc):
+            added_any = True
+
+        if not added_any:
+            print("All pentest report sections are already present.")
+            self._pause()
+            return False
+        print("Added pentesting report sections.")
         return True
 
     def _prompt_insert_index(self, doc: MarkdownDocument, default_index: int) -> int | None:

@@ -13,6 +13,12 @@ from .markdown_sections import (
     render_markdown,
     subtree_end_index,
 )
+from .pentest import (
+    adapt_vulnerability_sections_for_pentest,
+    is_pentest_document,
+    populate_glossary,
+    populate_pentest_summaries,
+)
 
 IGNORED_VULN_FILES = {"list.md", "readme.md"}
 FIRST_HEADING_RE = re.compile(r"^\s*#{1,6}\s+(.+?)\s*#*\s*$", re.MULTILINE)
@@ -62,37 +68,43 @@ def load_vulnerabilities(vulnerabilities_dir: Path) -> list[VulnerabilityTemplat
     return items
 
 
-def parse_vulnerability_sections(vuln: VulnerabilityTemplate) -> list[Section]:
+def parse_vulnerability_sections(
+    vuln: VulnerabilityTemplate,
+    pentest_format: bool = False,
+) -> list[Section]:
     """Parse a vulnerability template into Section objects suitable under # Findings."""
     doc = parse_markdown_sections(vuln.content)
     sections = list(doc.sections)
 
     if not sections:
-        return [Section(level=2, title=vuln.name, body=vuln.content.strip("\n"))]
+        sections = [Section(level=2, title=vuln.name, body=vuln.content.strip("\n"))]
+    else:
+        if doc.preamble.strip():
+            preamble_text = doc.preamble.strip("\n")
+            sections[0] = Section(
+                level=sections[0].level,
+                title=sections[0].title,
+                body=(f"{preamble_text}\n\n{sections[0].body}".strip("\n")),
+            )
 
-    if doc.preamble.strip():
-        preamble_text = doc.preamble.strip("\n")
-        sections[0] = Section(
-            level=sections[0].level,
-            title=sections[0].title,
-            body=(f"{preamble_text}\n\n{sections[0].body}".strip("\n")),
-        )
+        min_level = min(sec.level for sec in sections)
+        if min_level == 1:
+            sections = [
+                Section(level=min(3, sec.level + 1), title=sec.title, body=sec.body)
+                for sec in sections
+            ]
 
-    min_level = min(sec.level for sec in sections)
-    if min_level == 1:
-        sections = [
-            Section(level=min(3, sec.level + 1), title=sec.title, body=sec.body)
-            for sec in sections
-        ]
-
+    if pentest_format:
+        sections = adapt_vulnerability_sections_for_pentest(sections)
     return sections
 
 
 def build_report(
     core_template_path: Path,
     selected_vulnerabilities: list[VulnerabilityTemplate],
+    report_type: str = "standard",
 ) -> str:
-    """Combine core_sections.md with selected vulnerability templates into one Markdown string."""
+    """Combine template sections with selected vulnerability templates into one Markdown string."""
     if not core_template_path.is_file():
         raise FileNotFoundError(f"Core template not found: {core_template_path}")
 
@@ -105,35 +117,39 @@ def build_report(
         return result.rstrip() + "\n"
 
     doc = parse_markdown_sections(core_text)
+    use_pentest = report_type == "pentest" or is_pentest_document(doc)
+
     vuln_sections: list[Section] = []
     for vuln in selected_vulnerabilities:
-        vuln_sections.extend(parse_vulnerability_sections(vuln))
+        vuln_sections.extend(parse_vulnerability_sections(vuln, pentest_format=use_pentest))
 
-    if not vuln_sections:
-        return render_markdown(doc)
-
-    findings_idx = next(
-        (
-            idx
-            for idx, sec in enumerate(doc.sections)
-            if sec.level == 1 and sec.title.strip().lower() == "findings"
-        ),
-        None,
-    )
-
-    if findings_idx is not None:
-        insert_at = subtree_end_index(doc.sections, findings_idx)
-        insert_sections(doc, vuln_sections, insert_at)
-    else:
-        appendix_idx = next(
+    if vuln_sections:
+        findings_idx = next(
             (
                 idx
                 for idx, sec in enumerate(doc.sections)
-                if sec.level == 1 and sec.title.strip().lower() == "appendix"
+                if sec.level == 1 and sec.title.strip().lower() == "findings"
             ),
             None,
         )
-        insert_at = appendix_idx if appendix_idx is not None else len(doc.sections)
-        insert_sections(doc, [Section(level=1, title="Findings")] + vuln_sections, insert_at)
+
+        if findings_idx is not None:
+            insert_at = subtree_end_index(doc.sections, findings_idx)
+            insert_sections(doc, vuln_sections, insert_at)
+        else:
+            appendix_idx = next(
+                (
+                    idx
+                    for idx, sec in enumerate(doc.sections)
+                    if sec.level == 1 and sec.title.strip().lower() == "appendix"
+                ),
+                None,
+            )
+            insert_at = appendix_idx if appendix_idx is not None else len(doc.sections)
+            insert_sections(doc, [Section(level=1, title="Findings")] + vuln_sections, insert_at)
+
+    if use_pentest:
+        populate_pentest_summaries(doc)
+        populate_glossary(doc)
 
     return render_markdown(doc)

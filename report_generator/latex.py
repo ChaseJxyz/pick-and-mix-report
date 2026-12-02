@@ -11,6 +11,12 @@ from .markdown_sections import (
     render_markdown,
     subtree_end_index,
 )
+from .pentest import (
+    is_pentest_document,
+    normalize_severity,
+    populate_glossary,
+    populate_pentest_summaries,
+)
 
 LATEX_ESCAPE_MAP = {
     "\\": r"\textbackslash{}",
@@ -27,13 +33,18 @@ LATEX_ESCAPE_MAP = {
 LATEX_ESCAPE_RE = re.compile(r"([\\{}&%$#_~^])")
 
 INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
+STANDALONE_IMAGE_RE = re.compile(
+    r'^\s*!\[([^\]]*)\]\(([^)\n]+?)(?:\s+"([^"]*)")?\)\s*$'
+)
 INLINE_TOKEN_RE = re.compile(
-    r"\[([^\]]+)\]\(([^)\s]+)\)"
+    r'!\[([^\]]*)\]\(([^)\n]+?)(?:\s+"([^"]*)")?\)'
+    r"|\[([^\]]+)\]\(([^)\s]+)\)"
     r"|\*\*(.+?)\*\*"
     r"|__(.+?)__"
     r"|\*([^*\n]+?)\*"
     r"|(?<!\w)_([^_\n]+?)_(?!\w)"
 )
+ILLUSTRATION_KEYWORDS = ("chart", "table", "graph")
 
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 FENCE_RE = re.compile(r"^\s*(```|~~~)\s*([A-Za-z0-9_+-]*)\s*$")
@@ -80,8 +91,40 @@ def _escape_url(url: str) -> str:
     return url.replace("\\", r"\textbackslash{}").replace("%", r"\%").replace("#", r"\#")
 
 
-def _convert_non_code_inline(text: str) -> str:
-    """Convert links, bold, and italic spans in text that contains no inline code."""
+def _clean_image_path(raw_path: str) -> str:
+    """Normalize Markdown image target (strip optional surrounding angle brackets)."""
+    cleaned = raw_path.strip()
+    if cleaned.startswith("<") and cleaned.endswith(">"):
+        cleaned = cleaned[1:-1].strip()
+    return cleaned
+
+
+def _format_includegraphics_path(image_path: str) -> str:
+    """Format an image file path for \\includegraphics without escaping underscores."""
+    if " " in image_path:
+        return f'"{image_path}"'
+    return image_path
+
+
+def _is_illustration_image(alt_text: str, image_path: str) -> bool:
+    """Return True if the image name or caption contains chart, table, or graph."""
+    filename = Path(image_path).name.lower()
+    alt_lower = alt_text.lower()
+    return any(kw in filename or kw in alt_lower for kw in ILLUSTRATION_KEYWORDS)
+
+
+def _illustration_display_name(alt_text: str, image_path: str) -> str:
+    """Return a readable title for a List of Illustrations entry."""
+    if alt_text.strip():
+        return alt_text.strip()
+    return Path(image_path).stem.replace("_", " ").replace("-", " ").title()
+
+
+def _convert_non_code_inline(
+    text: str,
+    illustrations: list[tuple[str, str, str]] | None = None,
+) -> str:
+    """Convert images, links, bold, and italic spans in text without inline code."""
     parts: list[str] = []
     last_end = 0
 
@@ -89,17 +132,41 @@ def _convert_non_code_inline(text: str) -> str:
         if match.start() > last_end:
             parts.append(escape_latex(text[last_end : match.start()]))
 
-        link_label, link_url, bold_star, bold_under, italic_star, italic_under = match.groups()
-        if link_label is not None and link_url is not None:
-            parts.append(rf"\href{{{_escape_url(link_url)}}}{{{_convert_non_code_inline(link_label)}}}")
+        (
+            img_alt,
+            img_path,
+            _img_title,
+            link_label,
+            link_url,
+            bold_star,
+            bold_under,
+            italic_star,
+            italic_under,
+        ) = match.groups()
+
+        if img_path is not None:
+            clean_path = _clean_image_path(img_path)
+            alt_str = img_alt or ""
+            gfx = rf"\includegraphics[width=0.8\textwidth,keepaspectratio]{{{_format_includegraphics_path(clean_path)}}}"
+            if illustrations is not None and _is_illustration_image(alt_str, clean_path):
+                label_id = f"ill:{len(illustrations) + 1}"
+                display = _illustration_display_name(alt_str, clean_path)
+                illustrations.append((label_id, display, clean_path))
+                parts.append(rf"\phantomsection\label{{{label_id}}}{gfx}")
+            else:
+                parts.append(gfx)
+        elif link_label is not None and link_url is not None:
+            parts.append(
+                rf"\href{{{_escape_url(link_url)}}}{{{_convert_non_code_inline(link_label, illustrations)}}}"
+            )
         elif bold_star is not None:
-            parts.append(rf"\textbf{{{_convert_non_code_inline(bold_star)}}}")
+            parts.append(rf"\textbf{{{_convert_non_code_inline(bold_star, illustrations)}}}")
         elif bold_under is not None:
-            parts.append(rf"\textbf{{{_convert_non_code_inline(bold_under)}}}")
+            parts.append(rf"\textbf{{{_convert_non_code_inline(bold_under, illustrations)}}}")
         elif italic_star is not None:
-            parts.append(rf"\textit{{{_convert_non_code_inline(italic_star)}}}")
+            parts.append(rf"\textit{{{_convert_non_code_inline(italic_star, illustrations)}}}")
         elif italic_under is not None:
-            parts.append(rf"\textit{{{_convert_non_code_inline(italic_under)}}}")
+            parts.append(rf"\textit{{{_convert_non_code_inline(italic_under, illustrations)}}}")
 
         last_end = match.end()
 
@@ -109,20 +176,23 @@ def _convert_non_code_inline(text: str) -> str:
     return "".join(parts)
 
 
-def convert_inline(text: str) -> str:
-    """Convert inline Markdown formatting (code, links, bold, italic) to LaTeX."""
+def convert_inline(
+    text: str,
+    illustrations: list[tuple[str, str, str]] | None = None,
+) -> str:
+    """Convert inline Markdown formatting (code, images, links, bold, italic) to LaTeX."""
     parts: list[str] = []
     last_end = 0
 
     for match in INLINE_CODE_RE.finditer(text):
         if match.start() > last_end:
-            parts.append(_convert_non_code_inline(text[last_end : match.start()]))
+            parts.append(_convert_non_code_inline(text[last_end : match.start()], illustrations))
         code_text = escape_latex(match.group(1))
         parts.append(rf"\texttt{{{code_text}}}")
         last_end = match.end()
 
     if last_end < len(text):
-        parts.append(_convert_non_code_inline(text[last_end:]))
+        parts.append(_convert_non_code_inline(text[last_end:], illustrations))
 
     return "".join(parts)
 
@@ -288,19 +358,35 @@ def populate_risk_assessment(markdown_text: str) -> str:
     return render_markdown(doc) if updated else markdown_text
 
 
-def markdown_to_latex_body(markdown_text: str, populate_risk_summary: bool = True) -> str:
-    """Convert a Markdown document string into a LaTeX body string."""
+def _prepare_report_markdown(markdown_text: str) -> str:
+    """Populate Risk Assessment, pentest summaries, and glossary before LaTeX conversion."""
+    populated = populate_risk_assessment(markdown_text)
+    doc = parse_markdown_sections(populated)
+    if is_pentest_document(doc):
+        changed_summary = populate_pentest_summaries(doc)
+        changed_glossary = populate_glossary(doc)
+        if changed_summary or changed_glossary:
+            populated = render_markdown(doc)
+    return populated
+
+
+def _markdown_to_latex_body_with_illustrations(
+    markdown_text: str,
+    populate_risk_summary: bool = True,
+) -> tuple[str, list[tuple[str, str, str]]]:
+    """Convert Markdown into LaTeX body and collect chart/table/graph illustrations."""
     if populate_risk_summary:
-        markdown_text = populate_risk_assessment(markdown_text)
+        markdown_text = _prepare_report_markdown(markdown_text)
     lines = markdown_text.splitlines()
     out: list[str] = []
     list_stack: list[tuple[str, int]] = []
     para_buffer: list[str] = []
+    illustrations: list[tuple[str, str, str]] = []
 
     def flush_paragraph() -> None:
         if para_buffer:
             joined = " ".join(line.strip() for line in para_buffer)
-            out.append(convert_inline(joined))
+            out.append(convert_inline(joined, illustrations))
             out.append("")
             para_buffer.clear()
 
@@ -376,6 +462,33 @@ def markdown_to_latex_body(markdown_text: str, populate_risk_summary: bool = Tru
             i += 1
             continue
 
+        # 4b. Standalone Markdown image
+        img_match = STANDALONE_IMAGE_RE.match(line)
+        if img_match:
+            flush_paragraph()
+            close_lists()
+            alt_text = img_match.group(1) or ""
+            clean_path = _clean_image_path(img_match.group(2))
+            gfx_path = _format_includegraphics_path(clean_path)
+
+            out.append(r"\begin{figure}[H]")
+            out.append(r"    \centering")
+            out.append(
+                rf"    \includegraphics[width=0.9\textwidth,height=0.7\textheight,keepaspectratio]{{{gfx_path}}}"
+            )
+            if _is_illustration_image(alt_text, clean_path):
+                label_id = f"ill:{len(illustrations) + 1}"
+                display = _illustration_display_name(alt_text, clean_path)
+                illustrations.append((label_id, display, clean_path))
+                out.append(rf"    \caption{{{convert_inline(display)}}}")
+                out.append(rf"    \label{{{label_id}}}")
+            elif alt_text.strip():
+                out.append(rf"    \caption*{{{convert_inline(alt_text.strip())}}}")
+            out.append(r"\end{figure}")
+            out.append("")
+            i += 1
+            continue
+
         # 5. Markdown pipe table
         if (
             "|" in line
@@ -396,7 +509,7 @@ def markdown_to_latex_body(markdown_text: str, populate_risk_summary: bool = Tru
             while i < total and lines[i].strip() and "|" in lines[i]:
                 row_cells = _split_table_row(lines[i])
                 padded = [row_cells[c] if c < len(row_cells) else "" for c in range(len(headers))]
-                out.append(" & ".join(convert_inline(cell) for cell in padded) + r" \\")
+                out.append(" & ".join(convert_inline(cell, illustrations) for cell in padded) + r" \\")
                 i += 1
             out.append(r"\bottomrule")
             out.append(r"\end{tabular}")
@@ -414,7 +527,7 @@ def markdown_to_latex_body(markdown_text: str, populate_risk_summary: bool = Tru
                 qm = BLOCKQUOTE_RE.match(lines[i])
                 if not qm:
                     break
-                quote_lines.append(convert_inline(qm.group(1)))
+                quote_lines.append(convert_inline(qm.group(1), illustrations))
                 i += 1
             out.append(r"\begin{quote}")
             out.extend(quote_lines)
@@ -442,13 +555,13 @@ def markdown_to_latex_body(markdown_text: str, populate_risk_summary: bool = Tru
                 list_stack.append((kind, indent))
                 out.append(rf"\begin{{{kind}}}")
 
-            out.append(rf"    \item {convert_inline(item_text)}")
+            out.append(rf"    \item {convert_inline(item_text, illustrations)}")
             i += 1
             continue
 
         # 8. List continuation line or normal paragraph text
         if list_stack and line.startswith((" ", "\t")):
-            out[-1] = f"{out[-1]} {convert_inline(line.strip())}"
+            out[-1] = f"{out[-1]} {convert_inline(line.strip(), illustrations)}"
             i += 1
             continue
 
@@ -460,16 +573,70 @@ def markdown_to_latex_body(markdown_text: str, populate_risk_summary: bool = Tru
 
     flush_paragraph()
     close_lists()
-    return "\n".join(out).strip() + "\n"
+    return "\n".join(out).strip() + "\n", illustrations
 
 
-def _apply_template_metadata(template_text: str, metadata: dict[str, str]) -> str:
+def markdown_to_latex_body(markdown_text: str, populate_risk_summary: bool = True) -> str:
+    """Convert a Markdown document string into a LaTeX body string."""
+    body, _ = _markdown_to_latex_body_with_illustrations(
+        markdown_text, populate_risk_summary=populate_risk_summary
+    )
+    return body
+
+
+def build_list_of_illustrations_latex(illustrations: list[tuple[str, str, str]]) -> str:
+    """Render a List of Illustrations LaTeX block for chart/table/graph images."""
+    if not illustrations:
+        return ""
+    lines = [
+        r"\section*{List of Illustrations}",
+        r"\addcontentsline{toc}{section}{List of Illustrations}",
+        r"\begin{itemize}[leftmargin=*]",
+    ]
+    for idx, (label_id, display, image_path) in enumerate(illustrations, start=1):
+        escaped_name = escape_latex(Path(image_path).name)
+        lines.append(
+            rf"    \item \hyperref[{label_id}]{{Illustration {idx}: {escape_latex(display)} (\texttt{{{escaped_name}}})}} \dotfill\ Page~\pageref{{{label_id}}}"
+        )
+    lines.extend([r"\end{itemize}", r"\newpage"])
+    return "\n".join(lines) + "\n"
+
+
+def _extract_report_classification(doc) -> str | None:
+    """Extract non-TODO report classification from Document Control sections if present."""
+    for sec in doc.sections:
+        title = sec.title.strip().lower()
+        if title == "report classification":
+            for line in sec.body.splitlines():
+                if "classification level:" in line.lower():
+                    val = line.split(":", 1)[1].strip().strip("`*_[] ")
+                    if val and "todo" not in val.lower():
+                        return val
+        elif title == "document properties":
+            for line in sec.body.splitlines():
+                if "document classification" in line.lower() and "|" in line:
+                    cells = _split_table_row(line)
+                    if len(cells) >= 2:
+                        val = cells[1].strip().strip("`*_[] ")
+                        if val and "todo" not in val.lower():
+                            return val
+    return None
+
+
+def _apply_template_metadata(
+    template_text: str,
+    metadata: dict[str, str],
+    raw_keys: set[str] | None = None,
+) -> str:
     """Substitute {{KEY}} placeholders in LaTeX templates with safely escaped values."""
+    raw = raw_keys or set()
     result = template_text
     for key, value in metadata.items():
         placeholder = f"{{{{{key}}}}}"
-        # Allow explicit LaTeX macro like \today in DATE without escaping backslash
-        replacement = value if key == "DATE" and value.startswith("\\") else escape_latex(value)
+        if key in raw or (key == "DATE" and value.startswith("\\")):
+            replacement = value
+        else:
+            replacement = escape_latex(value)
         result = result.replace(placeholder, replacement)
     return result
 
@@ -486,19 +653,40 @@ def compile_markdown_to_latex(
     if not footer_path.is_file():
         raise FileNotFoundError(f"LaTeX footer template not found: {footer_path}")
 
+    doc = parse_markdown_sections(markdown_text)
+    pentest = is_pentest_document(doc)
+    classification = _extract_report_classification(doc) or "Confidential"
+
+    body, illustrations = _markdown_to_latex_body_with_illustrations(markdown_text)
+    illustrations_latex = build_list_of_illustrations_latex(illustrations)
+
     defaults = {
-        "TITLE": "Vulnerability Assessment Report",
+        "TITLE": "Penetration Testing Report" if pentest else "Vulnerability Assessment Report",
+        "SUBTITLE": (
+            "Penetration Testing Report"
+            if pentest
+            else "Cybersecurity Vulnerability Assessment Report"
+        ),
         "AUTHOR": "Security Assessment Team",
         "CLIENT": "Target Organization",
+        "CLASSIFICATION": classification,
         "DATE": r"\today",
+        "LIST_OF_ILLUSTRATIONS": illustrations_latex,
     }
     if metadata:
         for k, v in metadata.items():
             if v.strip():
                 defaults[k] = v.strip()
 
-    header = _apply_template_metadata(header_path.read_text(encoding="utf-8"), defaults)
+    raw_header_template = header_path.read_text(encoding="utf-8")
+    has_loi_placeholder = "{{LIST_OF_ILLUSTRATIONS}}" in raw_header_template
+    header = _apply_template_metadata(
+        raw_header_template,
+        defaults,
+        raw_keys={"LIST_OF_ILLUSTRATIONS"},
+    )
     footer = _apply_template_metadata(footer_path.read_text(encoding="utf-8"), defaults)
-    body = markdown_to_latex_body(markdown_text)
 
+    if illustrations_latex and not has_loi_placeholder:
+        return f"{header.rstrip()}\n\n{illustrations_latex.strip()}\n\n{body.strip()}\n\n{footer.lstrip()}"
     return f"{header.rstrip()}\n\n{body.strip()}\n\n{footer.lstrip()}"

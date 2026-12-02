@@ -254,6 +254,105 @@ class LatexCompilerTests(unittest.TestCase):
         )
         self.assertNotIn("Miscellaneous\n\\end{itemize}", tex)
 
+    def test_pentest_report_build_and_compile_with_glossary_and_summaries(self) -> None:
+        vulns = load_vulnerabilities(REPO_ROOT / "vulnerabilities")
+        chosen = [v for v in vulns if v.name in ("Broken Access Control", "Injection")]
+        report = build_report(
+            REPO_ROOT / "templates" / "pentest_sections.md",
+            chosen,
+            report_type="pentest",
+        )
+
+        # Required pentest sections and tables
+        for required in (
+            "# Document Control",
+            "## Document Properties",
+            "## Report Classification",
+            "## Report Distribution",
+            "## Version Control",
+            "## Report Objectives",
+            "## Scope of Work",
+            "## Project Objectives",
+            "## Assumptions",
+            "## Timeline",
+            "## Summary of Findings",
+            "## Summary of Recommendations",
+            "# References",
+            "# Glossary",
+            "# Appendix",
+        ):
+            self.assertIn(required, report)
+
+        # References appears before Appendix
+        self.assertLess(report.index("# References"), report.index("# Appendix"))
+
+        # Each finding includes Impact, Likelihood, Risk Evaluation, and Recommendation
+        self.assertIn("### Impact", report)
+        self.assertIn("### Likelihood", report)
+        self.assertIn("### Risk Evaluation", report)
+        self.assertIn("### Recommendation", report)
+
+        # Glossary & Summary of Recommendations populated from included vulnerabilities
+        self.assertIn("**Broken Access Control:**", report)
+        self.assertIn("**Insecure Direct Object Reference (IDOR):**", report)
+        self.assertIn("**Injection:**", report)
+        self.assertIn("- **Broken Access Control:**", report)
+
+        # Fill in severities and verify LaTeX compilation updates Summary of Findings & Risk Assessment
+        edited_md = report.replace(
+            "- **Severity:** `[TODO: Critical / High / Medium / Low]`",
+            "- **Severity:** Critical",
+            1,
+        )
+        edited_md = edited_md.replace(
+            "- **Severity:** `[TODO: Critical / High / Medium / Low]`",
+            "- **Severity:** High",
+            1,
+        )
+        tex = compile_markdown_to_latex(
+            markdown_text=edited_md,
+            header_path=REPO_ROOT / "templates" / "latex_header.tex",
+            footer_path=REPO_ROOT / "templates" / "latex_footer.tex",
+        )
+        self.assertIn("Penetration Testing Report", tex)
+        self.assertIn("Critical & 1 & Broken Access Control", tex)
+        self.assertIn("High & 1 & Injection", tex)
+
+    def test_images_and_list_of_illustrations_after_toc(self) -> None:
+        md = (
+            "# Findings\n\n"
+            "## Injection\n\n"
+            "![Telnet Banner](images/telnet_banner.png)\n\n"
+            "![Severity Breakdown](images/risk_chart.png)\n\n"
+            "![Open Ports Table](images/ports.png)\n\n"
+            "Inline ![Traffic Graph](images/traffic.png) view.\n"
+        )
+        tex = compile_markdown_to_latex(
+            markdown_text=md,
+            header_path=REPO_ROOT / "templates" / "latex_header.tex",
+            footer_path=REPO_ROOT / "templates" / "latex_footer.tex",
+        )
+
+        # All images are included
+        self.assertIn(r"\includegraphics[width=0.9\textwidth,height=0.7\textheight,keepaspectratio]{images/telnet_banner.png}", tex)
+        self.assertIn(r"\includegraphics[width=0.9\textwidth,height=0.7\textheight,keepaspectratio]{images/risk_chart.png}", tex)
+        self.assertIn(r"\includegraphics[width=0.9\textwidth,height=0.7\textheight,keepaspectratio]{images/ports.png}", tex)
+        self.assertIn(r"\includegraphics[width=0.8\textwidth,keepaspectratio]{images/traffic.png}", tex)
+
+        # List of Illustrations appears after \tableofcontents and includes chart/table/graph images only
+        toc_pos = tex.index(r"\tableofcontents")
+        loi_pos = tex.index(r"\section*{List of Illustrations}")
+        sec_pos = tex.index(r"\section{Findings}")
+        self.assertLess(toc_pos, loi_pos)
+        self.assertLess(loi_pos, sec_pos)
+
+        loi_block = tex[loi_pos:sec_pos]
+        self.assertIn("Severity Breakdown", loi_block)
+        self.assertIn("Open Ports Table", loi_block)
+        self.assertIn("Traffic Graph", loi_block)
+        self.assertNotIn("Telnet Banner", loi_block)
+        self.assertNotIn("telnet", loi_block)
+
 
 class EndToEndCLITests(unittest.TestCase):
     def test_cli_build_edit_and_compile_flows(self) -> None:
@@ -264,7 +363,8 @@ class EndToEndCLITests(unittest.TestCase):
 
             inputs = iter(
                 [
-                    # 1. Build new report: select item 1 & 7, done, name 'demo_report', pause
+                    # 1. Build new standard report: type '1', select item 1 & 7, done, name 'demo_report', pause
+                    "1",
                     "1",
                     "1,7",
                     "d",
@@ -292,7 +392,14 @@ class EndToEndCLITests(unittest.TestCase):
                     "",
                     "",
                     "",
-                    # 4. Exit
+                    # 4. Build pentest report: type '2', select item 2, done, name 'pentest_demo', pause
+                    "1",
+                    "2",
+                    "2",
+                    "d",
+                    "pentest_demo",
+                    "",
+                    # 5. Exit
                     "4",
                 ]
             )
@@ -306,13 +413,18 @@ class EndToEndCLITests(unittest.TestCase):
 
             report1 = workspace / "reports" / "demo_report.md"
             report2 = workspace / "reports" / "demo_v2.md"
+            pentest_report = workspace / "reports" / "pentest_demo.md"
             tex_out = workspace / "reports" / "demo_v2.tex"
 
             self.assertTrue(report1.is_file())
             self.assertTrue(report2.is_file())
+            self.assertTrue(pentest_report.is_file())
             self.assertTrue(tex_out.is_file())
             self.assertIn("# Conclusion", report2.read_text(encoding="utf-8"))
             self.assertIn(r"\section{Conclusion}", tex_out.read_text(encoding="utf-8"))
+            pentest_text = pentest_report.read_text(encoding="utf-8")
+            self.assertIn("# Document Control", pentest_text)
+            self.assertIn("# Glossary", pentest_text)
 
 
 if __name__ == "__main__":

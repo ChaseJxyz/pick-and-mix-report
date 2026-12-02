@@ -11,6 +11,9 @@
 \usepackage{enumitem}
 \usepackage{parskip}
 \usepackage{titlesec}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{caption}
 
 % Color palette for headings and code blocks
 \definecolor{PrimaryNavy}{HTML}{1B365D}
@@ -40,7 +43,7 @@
 \pagestyle{fancy}
 \fancyhf{}
 \fancyhead[L]{\small\textcolor{AccentSlate}{{{TITLE}}}}
-\fancyhead[R]{\small\textcolor{AccentSlate}{{{CLIENT}} --- Confidential}}
+\fancyhead[R]{\small\textcolor{AccentSlate}{{{CLIENT}} --- {{CLASSIFICATION}}}}
 \fancyfoot[L]{\small\textcolor{AccentSlate}{Prepared by {{AUTHOR}}}}
 \fancyfoot[R]{\small\textcolor{AccentSlate}{Page \thepage}}
 \renewcommand{\headrulewidth}{0.4pt}
@@ -52,7 +55,7 @@
 \titleformat{\subsubsection}{\normalsize\bfseries\color{AccentSlate}}{\thesubsubsection}{0.75em}{}
 
 \title{\textbf{\Huge\color{PrimaryNavy} {{TITLE}}} \\[0.5em]
-\large\color{AccentSlate} Cybersecurity Vulnerability Assessment Report \\
+\large\color{AccentSlate} {{SUBTITLE}} \\
 Prepared for: {{CLIENT}}}
 \author{{{AUTHOR}}}
 \date{{{DATE}}}
@@ -71,3 +74,4 @@ Prepared for: {{CLIENT}}}
 
 \tableofcontents
 \newpage
+{{LIST_OF_ILLUSTRATIONS}}
