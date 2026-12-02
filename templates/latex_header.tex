@@ -1,0 +1,73 @@
+\documentclass[11pt,letterpaper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{booktabs}
+\usepackage{fancyhdr}
+\usepackage{enumitem}
+\usepackage{parskip}
+\usepackage{titlesec}
+
+% Color palette for headings and code blocks
+\definecolor{PrimaryNavy}{HTML}{1B365D}
+\definecolor{AccentSlate}{HTML}{4A607A}
+\definecolor{CodeBg}{HTML}{F5F7FA}
+\definecolor{CodeBorder}{HTML}{D0D7DE}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=PrimaryNavy,
+    urlcolor=AccentSlate,
+    pdftitle={{{TITLE}}},
+    pdfauthor={{{AUTHOR}}}
+}
+
+\lstset{
+    backgroundcolor=\color{CodeBg},
+    frame=single,
+    rulecolor=\color{CodeBorder},
+    basicstyle=\ttfamily\small,
+    breaklines=true,
+    showstringspaces=false,
+    tabsize=4
+}
+
+% Header and footer styling
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\textcolor{AccentSlate}{{{TITLE}}}}
+\fancyhead[R]{\small\textcolor{AccentSlate}{{{CLIENT}} --- Confidential}}
+\fancyfoot[L]{\small\textcolor{AccentSlate}{Prepared by {{AUTHOR}}}}
+\fancyfoot[R]{\small\textcolor{AccentSlate}{Page \thepage}}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.4pt}
+
+% Section title styling
+\titleformat{\section}{\Large\bfseries\color{PrimaryNavy}}{\thesection}{0.75em}{}
+\titleformat{\subsection}{\large\bfseries\color{PrimaryNavy}}{\thesubsection}{0.75em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries\color{AccentSlate}}{\thesubsubsection}{0.75em}{}
+
+\title{\textbf{\Huge\color{PrimaryNavy} {{TITLE}}} \\[0.5em]
+\large\color{AccentSlate} Cybersecurity Vulnerability Assessment Report \\
+Prepared for: {{CLIENT}}}
+\author{{{AUTHOR}}}
+\date{{{DATE}}}
+
+\begin{document}
+
+\begin{titlepage}
+    \maketitle
+    \thispagestyle{empty}
+    \vfill
+    \begin{center}
+        \textbf{CONFIDENTIALITY NOTICE} \\[0.5em]
+        \small This document contains sensitive cybersecurity assessment findings intended solely for the authorized recipients at {{CLIENT}}.
+    \end{center}
+\end{titlepage}
+
+\tableofcontents
+\newpage

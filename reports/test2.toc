@@ -1,0 +1,33 @@
+\contentsline {section}{\numberline {1}Executive Sumary}{2}{section.1}%
+\contentsline {section}{\numberline {2}Scan Results}{2}{section.2}%
+\contentsline {section}{\numberline {3}Methodology}{2}{section.3}%
+\contentsline {section}{\numberline {4}Findings}{2}{section.4}%
+\contentsline {subsection}{\numberline {4.1}Injection}{2}{subsection.4.1}%
+\contentsline {subsubsection}{\numberline {4.1.1}Description}{2}{subsubsection.4.1.1}%
+\contentsline {subsubsection}{\numberline {4.1.2}Risk Level}{2}{subsubsection.4.1.2}%
+\contentsline {subsubsection}{\numberline {4.1.3}Affected Assets \& Evidence}{2}{subsubsection.4.1.3}%
+\contentsline {subsubsection}{\numberline {4.1.4}Remediation}{2}{subsubsection.4.1.4}%
+\contentsline {subsection}{\numberline {4.2}Cross Site Scripting (XSS)}{3}{subsection.4.2}%
+\contentsline {subsubsection}{\numberline {4.2.1}Description}{3}{subsubsection.4.2.1}%
+\contentsline {subsubsection}{\numberline {4.2.2}Risk Level}{3}{subsubsection.4.2.2}%
+\contentsline {subsubsection}{\numberline {4.2.3}Affected Assets \& Evidence}{3}{subsubsection.4.2.3}%
+\contentsline {subsubsection}{\numberline {4.2.4}Remediation}{3}{subsubsection.4.2.4}%
+\contentsline {subsection}{\numberline {4.3}Security Misconfiguration}{3}{subsection.4.3}%
+\contentsline {subsubsection}{\numberline {4.3.1}Description}{4}{subsubsection.4.3.1}%
+\contentsline {subsubsection}{\numberline {4.3.2}Risk Level}{4}{subsubsection.4.3.2}%
+\contentsline {subsubsection}{\numberline {4.3.3}Affected Assets \& Evidence}{4}{subsubsection.4.3.3}%
+\contentsline {subsubsection}{\numberline {4.3.4}Remediation}{4}{subsubsection.4.3.4}%
+\contentsline {subsection}{\numberline {4.4}Sensitive Data Exposure}{4}{subsection.4.4}%
+\contentsline {subsubsection}{\numberline {4.4.1}Description}{4}{subsubsection.4.4.1}%
+\contentsline {subsubsection}{\numberline {4.4.2}Risk Level}{5}{subsubsection.4.4.2}%
+\contentsline {subsubsection}{\numberline {4.4.3}Affected Assets \& Evidence}{5}{subsubsection.4.4.3}%
+\contentsline {subsubsection}{\numberline {4.4.4}Remediation}{5}{subsubsection.4.4.4}%
+\contentsline {section}{\numberline {5}Risk Assessment}{5}{section.5}%
+\contentsline {subsection}{\numberline {5.1}Critical Severity Vulnerability}{5}{subsection.5.1}%
+\contentsline {subsection}{\numberline {5.2}High Severity Vulnerability}{5}{subsection.5.2}%
+\contentsline {subsection}{\numberline {5.3}Medium Severity Vulnerability}{5}{subsection.5.3}%
+\contentsline {subsection}{\numberline {5.4}Low Severity Vulnerability}{5}{subsection.5.4}%
+\contentsline {section}{\numberline {6}Recommendations}{5}{section.6}%
+\contentsline {subsection}{\numberline {6.1}Remediation}{5}{subsection.6.1}%
+\contentsline {subsection}{\numberline {6.2}Security Policy and Configuration}{6}{subsection.6.2}%
+\contentsline {section}{\numberline {7}Appendix}{6}{section.7}%
